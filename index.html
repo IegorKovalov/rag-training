@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#0d1117">
+    <title>RAG Mastery</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+        *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+        body{margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:linear-gradient(135deg,#0d1117 0%,#161b22 50%,#21262d 100%);min-height:100vh;color:#e6edf3}
+        #root{min-height:100vh}
+        ::-webkit-scrollbar{width:8px}
+        ::-webkit-scrollbar-track{background:#161b22}
+        ::-webkit-scrollbar-thumb{background:#30363d;border-radius:4px}
+    </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState } = React;
+
+const data = [
+  {id:1,term:"Chunking",category:"Data Preparation",what:"Dividing documents into smaller pieces for storage and retrieval",why:"Embedding models have token limits (512-8192). Smaller chunks give more precise retrieval.",technical:"Strategies: Fixed-size (512 tokens, 50 overlap), Sentence-based, Paragraph-based, Semantic, Recursive",tradeoffs:"Small chunks: precise but lose context | Large chunks: more context but dilute relevance",example:"A 50-page policy → 100 chunks of ~500 tokens each with overlap"},
+  {id:2,term:"Embeddings",category:"Core Concepts",what:"Dense vector representations of text where semantic similarity = geometric proximity",why:"Enables semantic search - find related content by meaning, not keywords.",technical:"Dimensions: 384 (fast), 768 (balanced), 1536 (detailed). Process: Tokenize → Transformer layers → Pooling → Final vector",tradeoffs:"More dimensions: more nuanced but slower | Fewer dimensions: faster but less precise",example:"text-embedding-3-small: up to 8191 tokens → 1536-dimensional vector"},
+  {id:3,term:"Vector Database",category:"Infrastructure",what:"Database optimized for storing embeddings and performing fast similarity search",why:"Regular DBs search is O(n). Vector DBs use ANN algorithms for O(log n) search.",technical:"Examples: pgvector, Pinecone, Weaviate, Qdrant, FAISS. Use HNSW or IVF indexes.",tradeoffs:"Dedicated vector DB: better performance | pgvector: simpler if already using Postgres",example:"1M vectors: brute force = 1M comparisons, HNSW = ~200 comparisons"},
+  {id:4,term:"Semantic Search",category:"Core Concepts",what:"Finding content by meaning rather than keyword matching using vector similarity",why:"Users don't know exact keywords. 'How to fix slow PC' should find 'computer performance optimization'.",technical:"Query → embed → compare to document embeddings → return nearest vectors using cosine similarity",tradeoffs:"Semantic: understands meaning but may miss exact matches | Keyword: precise but misses synonyms",example:"Search 'מיגרנה' finds chunks about 'כאבי ראש' - same semantic meaning"},
+  {id:5,term:"RAG Pipeline",category:"Architecture",what:"Full system: Index documents → Retrieve relevant chunks → Generate answer with LLM",why:"Combines LLM capabilities with external knowledge. Reduces hallucinations.",technical:"Indexing: chunk → embed → store. Query: embed query → search → build prompt → LLM generates",tradeoffs:"Simple RAG: fast to build | Advanced RAG: better quality but more complexity",example:"User asks about insurance → retrieve policy docs → LLM answers based on actual policy"},
+  {id:6,term:"HNSW",category:"Algorithms",what:"Hierarchical Navigable Small World - graph-based ANN algorithm for fast vector search",why:"Enables near-instant similarity search with millions of vectors. O(log n) instead of O(n).",technical:"Builds layered graph: top layers few nodes (big jumps), bottom all nodes. Parameters: M, ef_construction",tradeoffs:"High M: more accurate but more memory | Low M: faster but less accurate",example:"Navigate: Layer 2 (5 comparisons) → Layer 1 (20) → Layer 0 (100) = 125 total vs 1M brute force"},
+  {id:7,term:"IVF",category:"Algorithms",what:"Inverted File Index - ANN algorithm that clusters vectors, searches only relevant clusters",why:"Alternative to HNSW. Good when memory is limited.",technical:"Build: cluster vectors into N groups using k-means. Search: find nearest cluster(s), search only those.",tradeoffs:"Less memory than HNSW | Need to choose number of clusters | May miss results",example:"1M vectors in 1000 clusters → Search 3 nearest clusters = 3000 comparisons instead of 1M"},
+  {id:8,term:"Cosine Similarity",category:"Algorithms",what:"Measures angle between two vectors. 1 = same direction, 0 = perpendicular, -1 = opposite",why:"Best for text - ignores magnitude, only considers direction.",technical:"Formula: cos(θ) = (A·B) / (||A|| × ||B||). Range: -1 to 1.",tradeoffs:"Cosine: direction only, most common | Euclidean: considers magnitude | Dot product: fast if normalized",example:"vec('king') - vec('man') + vec('woman') ≈ vec('queen')"},
+  {id:9,term:"Top-K Retrieval",category:"Retrieval",what:"Retrieving the K most similar chunks to a query from the vector database",why:"One chunk may not have complete answer. Multiple chunks provide more context.",technical:"Typical K: 3-5. Often combined with reranking: retrieve K=20, rerank, keep top 3-5.",tradeoffs:"Low K (1-2): might miss info | High K (10+): noise, wasted tokens",example:"K=5 returns: 2 chunks about surgery, 2 about coverage, 1 about exclusions"},
+  {id:10,term:"Reranking",category:"Retrieval",what:"Second-stage retrieval where a more accurate model re-scores initial results",why:"Embedding search is fast but approximate. Cross-encoders see query+document together.",technical:"Two-stage: 1) Fast embedding search → Top 20-50. 2) Cross-encoder rerank → Top 3-5.",tradeoffs:"Without: faster but less precise | With: better results but +100-200ms latency",example:"Retrieve 50 in 10ms with embeddings. Rerank in 150ms. Return top 5."},
+  {id:11,term:"HyDE",category:"Retrieval",what:"Hypothetical Document Embeddings - generate fake answer first, then search with that",why:"Questions and answers have different patterns. Hypothetical answer matches document style better.",technical:"Process: Query → LLM generates hypothetical answer → Embed that → Search.",tradeoffs:"Better retrieval when query-document style differs | Adds latency (LLM call)",example:"Query: 'Why headaches?' → LLM: 'Headaches result from tension...' → Embed this → Better matches"},
+  {id:12,term:"Hybrid Search",category:"Retrieval",what:"Combining semantic (vector) search with keyword (BM25/TF-IDF) search",why:"Semantic may miss exact matches. Keyword misses synonyms. Hybrid gets best of both.",technical:"Methods: RRF (Reciprocal Rank Fusion), Filter by keywords then semantic, Weighted scores.",tradeoffs:"Better coverage | More complex to implement and tune",example:"'COVID-19 symptoms' - semantic finds 'coronavirus indicators', keyword ensures exact matches"},
+  {id:13,term:"Context Window",category:"LLM Concepts",what:"Maximum tokens an LLM can process in one request (input + output)",why:"Limits how much retrieved content + history you can include.",technical:"GPT-4: 8K-128K, Claude: 200K, Gemini: up to 1M.",tradeoffs:"Larger: more context but slower, expensive | Smaller: faster, cheaper but selective",example:"200K tokens ≈ 150K words ≈ 300 pages"},
+  {id:14,term:"Token Limit (Embedding)",category:"LLM Concepts",what:"Maximum input length an embedding model can process (separate from LLM context)",why:"If text exceeds limit, it gets truncated. That's why we chunk.",technical:"sentence-transformers: often 512. OpenAI: 8191. Output dimensions fixed regardless of input.",tradeoffs:"Larger limit: embed longer texts | Smaller limit: must chunk more",example:"Document 2000 tokens, model limit 512 → Must chunk into 4+ pieces"},
+  {id:15,term:"Prompt Engineering for RAG",category:"LLM Concepts",what:"Designing prompts that effectively use retrieved context to generate accurate answers",why:"Bad prompts lead to hallucinations. Good prompts ensure LLM uses retrieved info.",technical:"Elements: Clear instruction to use context, Format context clearly, Handle 'I don't know', Citations.",tradeoffs:"Strict: fewer hallucinations but may refuse | Loose: flexible but more risk",example:"'Answer ONLY from context. If not found, say I don't know. Context: {chunks}'"},
+  {id:16,term:"Hallucination Mitigation",category:"LLM Concepts",what:"Techniques to prevent LLM from generating false or unsupported information",why:"LLMs confidently make things up. RAG wants answers grounded in documents only.",technical:"Strategies: Strict prompts, Citation requirements, Confidence thresholds, Lower temperature.",tradeoffs:"Aggressive: safer but may refuse | Light: more helpful but more risk",example:"'For each claim, cite source. If you cannot cite, do not include.'"},
+  {id:17,term:"Faithfulness",category:"Evaluation",what:"Whether the LLM's answer is grounded in retrieved context (not hallucinated)",why:"RAG should reduce hallucinations. If LLM ignores context, RAG isn't working.",technical:"Measured by: checking if each claim can be traced to chunks. Tools: Ragas, TruLens.",tradeoffs:"High: accurate but may refuse if context insufficient | Low: more hallucinations",example:"Context says '$10,000'. Answer says '$15,000' = low faithfulness"},
+  {id:18,term:"Precision & Recall",category:"Evaluation",what:"Precision: % retrieved that are relevant. Recall: % of relevant that were retrieved.",why:"Measures if retrieval works. High precision = no junk. High recall = didn't miss anything.",technical:"Precision@K = relevant_retrieved / K. Recall@K = relevant_retrieved / total_relevant.",tradeoffs:"Optimize precision: fewer, more relevant | Optimize recall: don't miss, but more noise",example:"Retrieved 5, 4 relevant = 80% precision. DB has 10 relevant, got 4 = 40% recall"},
+  {id:19,term:"MRR",category:"Evaluation",what:"Mean Reciprocal Rank - average of 1/rank for first relevant result across queries",why:"Measures how high correct answer ranks. Important when users only look at top results.",technical:"MRR = (1/N) × Σ(1/rank_i). Rank 1 → 1.0. Rank 2 → 0.5. Rank 5 → 0.2.",tradeoffs:"Only considers first relevant | Good for single-answer queries",example:"Query 1: rank 1 (1.0). Query 2: rank 4 (0.25). MRR = 0.625"},
+  {id:20,term:"Agents",category:"Agents & Tools",what:"LLM systems that reason, plan, and take actions (use tools) iteratively",why:"Some tasks need multiple steps or external data. Agents break down and execute.",technical:"Loop: Observe → Think → Act → Observe. Components: LLM, Tools, Memory, Planner.",tradeoffs:"More capable | More complex, slower, can fail in loops",example:"'Book cheapest flight' → Agent searches, compares, selects, calls booking API"},
+  {id:21,term:"ReAct",category:"Agents & Tools",what:"Reasoning + Acting - pattern where LLM thinks out loud before actions",why:"Explicit reasoning improves decisions. Makes agent debuggable and more accurate.",technical:"Format: Thought → Action → Observation → Thought → ...",tradeoffs:"More accurate, easier to debug | More tokens, slower",example:"Thought: 'Need weather' → Action: search('Tel Aviv weather') → Observation: '28°C' → Thought: 'No umbrella'"},
+  {id:22,term:"Tool Use",category:"Agents & Tools",what:"LLM's ability to call external functions/APIs for information or actions",why:"LLMs have cutoffs and can't access real-time data. Tools extend capabilities.",technical:"Define tool schema → LLM outputs structured call → Execute → Return result.",tradeoffs:"Extends capabilities | Adds latency, security concerns",example:"Tools: web_search, calculator, send_email. LLM decides which to use."},
+  {id:23,term:"MCP",category:"Agents & Tools",what:"Model Context Protocol - Anthropic's standard for connecting LLMs to external tools",why:"Standardizes how AI models interact with external systems. Makes tools reusable.",technical:"MCP Server (exposes tools) ↔ MCP Client (LLM app). Exposes: Tools, Resources, Prompts.",tradeoffs:"Standardized, reusable | Still emerging, need to manage servers",example:"MCP server for Google Drive → Any MCP app can search/read/write Drive files"},
+  {id:24,term:"LangChain",category:"Frameworks",what:"Popular framework for building LLM applications with chains, agents, and RAG",why:"Provides abstractions for common patterns. Faster development.",technical:"Concepts: Chains, Agents, Retrievers, Memory.",tradeoffs:"Fast prototyping, integrations | Over-abstracted, breaking changes",example:"RetrievalQA: question → retrieves → formats → LLM → answer. Few lines of code."},
+  {id:25,term:"LlamaIndex",category:"Frameworks",what:"Framework focused on connecting LLMs with data - indexing, retrieval, RAG",why:"Purpose-built for RAG. Better data connectors and indexing.",technical:"Concepts: Documents, Nodes, Indexes, Query Engines, Retrievers.",tradeoffs:"Excellent for RAG | Steeper learning curve for advanced",example:"VectorStoreIndex.from_documents(docs) → index.as_query_engine() → engine.query()"},
+  {id:26,term:"Production Latency",category:"Production",what:"Time from user query to response - critical for user experience",why:"Users expect fast responses. Each component adds latency.",technical:"Typical: Embedding (50-100ms) + Search (10-50ms) + Rerank (100-200ms) + LLM (500-2000ms) = 1-3s",tradeoffs:"Faster: simpler pipeline | Slower: better quality",example:"Remove reranking: save 150ms but lose precision"},
+  {id:27,term:"RAG Cost Optimization",category:"Production",what:"Strategies to reduce cost of running RAG systems at scale",why:"LLM calls expensive. Embedding storage costs. Optimization essential.",technical:"Strategies: Cache queries, Smaller models, Reduce chunks, Batch embeddings, Compress vectors.",tradeoffs:"Cost savings vs quality | Caching helps but stale data risk",example:"Cache top 1000 queries (80% traffic). Use GPT-3.5 for simple, GPT-4 for complex. Save 60%."},
+  {id:28,term:"Fine-tuning Embeddings",category:"Production",what:"Training embedding model on your domain data for specific use case",why:"Generic embeddings may not capture domain relationships.",technical:"Methods: Contrastive learning on pairs, Synthetic data from LLM. Libraries: sentence-transformers.",tradeoffs:"Better domain relevance | Requires data/compute, overfitting risk",example:"Medical RAG: fine-tune on Q&A pairs. Now 'MI' → 'heart attack' not 'Michigan'"}
+];
+
+const categories = [...new Set(data.map(t => t.category))];
+
+function App() {
+  const [mode, setMode] = useState('menu');
+  const [card, setCard] = useState(0);
+  const [show, setShow] = useState(false);
+  const [score, setScore] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [quiz, setQuiz] = useState(null);
+  const [selected, setSelected] = useState(null);
+  const [cards, setCards] = useState([]);
+  const [filter, setFilter] = useState('all');
+  const [build, setBuild] = useState({what:'',why:'',technical:'',tradeoffs:''});
+  const [showRef, setShowRef] = useState(false);
+  const [search, setSearch] = useState('');
+
+  const filtered = filter === 'all' ? data : data.filter(t => t.category === filter);
+  const searched = search ? filtered.filter(t => t.term.toLowerCase().includes(search.toLowerCase())) : filtered;
+
+  const shuffle = arr => {
+    const s = [...arr];
+    for (let i = s.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [s[i], s[j]] = [s[j], s[i]];
+    }
+    return s;
+  };
+
+  const start = m => {
+    setMode(m);
+    setCard(0);
+    setShow(false);
+    setScore(0);
+    setTotal(0);
+    setSelected(null);
+    const shuffled = shuffle(filtered);
+    setCards(shuffled);
+    setBuild({what:'',why:'',technical:'',tradeoffs:''});
+    setShowRef(false);
+    setSearch('');
+    if (m === 'quiz') genQuiz(shuffled, 0);
+  };
+
+  const genQuiz = (c, i) => {
+    if (i >= c.length) { setMode('results'); return; }
+    const correct = c[i];
+    const types = ['what', 'why', 'technical'];
+    const type = types[Math.floor(Math.random() * types.length)];
+    const others = data.filter(t => t.id !== correct.id);
+    const wrong = shuffle(others).slice(0, 3).map(t => t[type]);
+    setQuiz({ term: correct.term, type, correct: correct[type], answers: shuffle([correct[type], ...wrong]) });
+  };
+
+  const answer = a => {
+    setSelected(a);
+    setTotal(t => t + 1);
+    if (a === quiz.correct) setScore(s => s + 1);
+    setTimeout(() => {
+      setSelected(null);
+      const next = card + 1;
+      setCard(next);
+      genQuiz(cards, next);
+    }, 1200);
+  };
+
+  const next = () => {
+    setShow(false);
+    setBuild({what:'',why:'',technical:'',tradeoffs:''});
+    setShowRef(false);
+    if (card < cards.length - 1) setCard(c => c + 1);
+    else setMode('results');
+  };
+
+  const prev = () => {
+    setShow(false);
+    setBuild({what:'',why:'',technical:'',tradeoffs:''});
+    setShowRef(false);
+    if (card > 0) setCard(c => c - 1);
+  };
+
+  const typeLabel = t => t === 'what' ? 'WHAT is it?' : t === 'why' ? 'WHY do we need it?' : 'TECHNICAL details?';
+
+  const s = {
+    container: {minHeight:'100vh',padding:16,paddingBottom:40},
+    menu: {maxWidth:600,margin:'0 auto',paddingTop:20},
+    title: {fontSize:'clamp(2rem,8vw,3rem)',fontWeight:800,textAlign:'center',margin:0,background:'linear-gradient(90deg,#58a6ff,#a371f7,#f778ba)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent'},
+    sub: {textAlign:'center',color:'#8b949e',marginBottom:30},
+    filterBox: {marginBottom:20},
+    label: {display:'block',marginBottom:8,color:'#8b949e',fontSize:'0.9rem'},
+    select: {width:'100%',padding:'12px 16px',borderRadius:10,border:'1px solid #30363d',background:'#21262d',color:'#e6edf3',fontSize:'1rem'},
+    grid: {display:'grid',gridTemplateColumns:'1fr 1fr',gap:12,marginBottom:24},
+    btn: {display:'flex',flexDirection:'column',alignItems:'center',padding:'20px 12px',background:'#21262d',border:'1px solid #30363d',borderRadius:16,cursor:'pointer'},
+    icon: {fontSize:'2rem',marginBottom:8},
+    btnTitle: {fontSize:'1rem',fontWeight:600,color:'#e6edf3',marginBottom:4,textAlign:'center'},
+    btnDesc: {fontSize:'0.75rem',color:'#8b949e',textAlign:'center'},
+    catBox: {marginBottom:24},
+    catTitle: {fontSize:'0.9rem',color:'#8b949e',marginBottom:12},
+    catGrid: {display:'flex',flexWrap:'wrap',gap:8},
+    chip: {padding:'6px 12px',background:'#30363d',borderRadius:16,fontSize:'0.8rem',color:'#8b949e'},
+    tip: {background:'rgba(88,166,255,0.1)',border:'1px solid rgba(88,166,255,0.3)',borderRadius:12,padding:16,fontSize:'0.9rem'},
+    tipList: {margin:'10px 0 0',paddingLeft:20,lineHeight:1.7},
+    game: {maxWidth:600,margin:'0 auto'},
+    header: {display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:20},
+    back: {padding:'10px 16px',background:'transparent',border:'1px solid #30363d',borderRadius:8,color:'#e6edf3',cursor:'pointer'},
+    progress: {fontSize:'1rem',color:'#58a6ff',fontWeight:600},
+    cardBox: {background:'#21262d',borderRadius:16,padding:24,border:'1px solid #30363d',minHeight:300},
+    cat: {display:'inline-block',padding:'4px 12px',background:'rgba(163,113,247,0.2)',borderRadius:16,fontSize:'0.8rem',marginBottom:12,color:'#a371f7'},
+    term: {fontSize:'clamp(1.5rem,6vw,2.2rem)',fontWeight:700,margin:'0 0 20px',color:'#e6edf3'},
+    prompt: {textAlign:'center',padding:'30px 0'},
+    promptText: {fontSize:'1.1rem',color:'#8b949e',marginBottom:8},
+    hint: {color:'#6e7681',marginBottom:24,fontSize:'0.9rem'},
+    reveal: {padding:'14px 32px',background:'linear-gradient(90deg,#58a6ff,#a371f7)',border:'none',borderRadius:10,color:'#fff',fontSize:'1rem',fontWeight:600,cursor:'pointer',width:'100%',maxWidth:280},
+    answerBox: {display:'flex',flexDirection:'column',gap:16},
+    section: {background:'rgba(0,0,0,0.2)',borderRadius:10,padding:'14px 16px'},
+    sectionLabel: {fontSize:'0.85rem',color:'#58a6ff',margin:'0 0 6px',fontWeight:600},
+    sectionText: {margin:0,lineHeight:1.5,color:'#c9d1d9',fontSize:'0.95rem'},
+    nav: {display:'flex',justifyContent:'space-between',gap:12,marginTop:20},
+    navBtn: {flex:1,padding:'12px 20px',background:'#30363d',border:'1px solid #484f58',borderRadius:10,color:'#e6edf3',fontSize:'0.95rem',cursor:'pointer'},
+    buildInstr: {color:'#8b949e',marginBottom:16,fontSize:'0.9rem'},
+    buildSection: {marginBottom:16},
+    buildLabel: {display:'block',marginBottom:6,color:'#58a6ff',fontWeight:600,fontSize:'0.9rem'},
+    input: {width:'100%',padding:12,background:'#0d1117',border:'1px solid #30363d',borderRadius:8,color:'#e6edf3',fontSize:'0.95rem',minHeight:70,resize:'vertical',boxSizing:'border-box',fontFamily:'inherit'},
+    ref: {marginTop:8,padding:12,background:'rgba(88,166,255,0.1)',borderRadius:8,fontSize:'0.85rem',borderLeft:'3px solid #58a6ff',color:'#c9d1d9'},
+    check: {width:'100%',padding:14,background:'linear-gradient(90deg,#58a6ff,#a371f7)',border:'none',borderRadius:10,color:'#fff',fontSize:'1rem',fontWeight:600,cursor:'pointer',marginTop:16},
+    quizCard: {background:'#21262d',borderRadius:16,padding:24,border:'1px solid #30363d',textAlign:'center'},
+    quizTerm: {fontSize:'clamp(1.5rem,6vw,2.2rem)',fontWeight:700,color:'#e6edf3',marginBottom:8},
+    quizType: {fontSize:'1rem',color:'#58a6ff',marginBottom:24},
+    quizAnswers: {display:'flex',flexDirection:'column',gap:12},
+    quizAnswer: {padding:16,background:'#161b22',border:'1px solid #30363d',borderRadius:10,color:'#c9d1d9',fontSize:'0.9rem',cursor:'pointer',textAlign:'left'},
+    correct: {background:'rgba(35,134,54,0.3)',borderColor:'#238636'},
+    wrong: {background:'rgba(248,81,73,0.3)',borderColor:'#f85149'},
+    searchInput: {width:'100%',padding:'12px 16px',background:'#0d1117',border:'1px solid #30363d',borderRadius:10,color:'#e6edf3',fontSize:'1rem',marginBottom:16,boxSizing:'border-box'},
+    refContainer: {display:'flex',flexDirection:'column',gap:16,maxHeight:'calc(100vh - 180px)',overflowY:'auto'},
+    refCard: {background:'#21262d',borderRadius:12,overflow:'hidden',border:'1px solid #30363d'},
+    refHeader: {padding:'14px 16px',background:'#161b22'},
+    refCat: {fontSize:'0.75rem',color:'#a371f7',textTransform:'uppercase',letterSpacing:0.5},
+    refTerm: {margin:'4px 0 0',fontSize:'1.2rem',color:'#e6edf3'},
+    refContent: {padding:'14px 16px',fontSize:'0.85rem',lineHeight:1.6,color:'#8b949e'},
+    results: {maxWidth:400,margin:'60px auto',textAlign:'center',padding:'0 16px'},
+    resultsTitle: {fontSize:'1.8rem',marginBottom:24},
+    scoreBox: {display:'flex',flexDirection:'column',alignItems:'center',padding:32,background:'#21262d',borderRadius:16,marginBottom:24},
+    scoreNum: {fontSize:'3.5rem',fontWeight:700,color:'#58a6ff'},
+    scoreLabel: {color:'#8b949e',marginTop:8},
+    scorePct: {fontSize:'1.3rem',color:'#a371f7',marginTop:8},
+    restart: {padding:'14px 32px',background:'linear-gradient(90deg,#58a6ff,#a371f7)',border:'none',borderRadius:10,color:'#fff',fontSize:'1rem',fontWeight:600,cursor:'pointer',width:'100%'}
+  };
+
+  const Menu = () => (
+    <div style={s.menu}>
+      <h1 style={s.title}>RAG MASTERY</h1>
+      <p style={s.sub}>{data.length} Terms • Interview Ready</p>
+      <div style={s.filterBox}>
+        <label style={s.label}>Filter by category</label>
+        <select value={filter} onChange={e => setFilter(e.target.value)} style={s.select}>
+          <option value="all">All ({data.length})</option>
+          {categories.map(c => <option key={c} value={c}>{c} ({data.filter(t=>t.category===c).length})</option>)}
+        </select>
+      </div>
+      <div style={s.grid}>
+        <button style={s.btn} onClick={() => start('flash')}><span style={s.icon}>📚</span><span style={s.btnTitle}>Flashcards</span><span style={s.btnDesc}>Review all aspects</span></button>
+        <button style={s.btn} onClick={() => start('build')}><span style={s.icon}>🔨</span><span style={s.btnTitle}>Build Answer</span><span style={s.btnDesc}>Practice explaining</span></button>
+        <button style={s.btn} onClick={() => start('quiz')}><span style={s.icon}>⚡</span><span style={s.btnTitle}>Quiz</span><span style={s.btnDesc}>Test yourself</span></button>
+        <button style={s.btn} onClick={() => start('ref')}><span style={s.icon}>📖</span><span style={s.btnTitle}>Reference</span><span style={s.btnDesc}>Browse all terms</span></button>
+      </div>
+      <div style={s.catBox}>
+        <div style={s.catTitle}>Topics Covered</div>
+        <div style={s.catGrid}>{categories.map(c => <div key={c} style={s.chip}>{c}</div>)}</div>
+      </div>
+      <div style={s.tip}>
+        <strong>💡 For each term, know:</strong>
+        <ul style={s.tipList}>
+          <li><strong>WHAT</strong> - Definition</li>
+          <li><strong>WHY</strong> - Problem it solves</li>
+          <li><strong>TECHNICAL</strong> - Specifics</li>
+          <li><strong>TRADE-OFFS</strong> - Pros/cons</li>
+        </ul>
+      </div>
+    </div>
+  );
+
+  const Flash = () => {
+    const c = cards[card];
+    if (!c) return null;
+    return (
+      <div style={s.game}>
+        <div style={s.header}>
+          <button style={s.back} onClick={() => setMode('menu')}>← Back</button>
+          <span style={s.progress}>{card + 1} / {cards.length}</span>
+        </div>
+        <div style={s.cardBox}>
+          <div style={s.cat}>{c.category}</div>
+          <h2 style={s.term}>{c.term}</h2>
+          {!show ? (
+            <div style={s.prompt}>
+              <p style={s.promptText}>Can you explain this?</p>
+              <p style={s.hint}>What • Why • Technical • Trade-offs</p>
+              <button style={s.reveal} onClick={() => setShow(true)}>Show Answer</button>
+            </div>
+          ) : (
+            <div style={s.answerBox}>
+              <div style={s.section}><h3 style={s.sectionLabel}>📌 WHAT</h3><p style={s.sectionText}>{c.what}</p></div>
+              <div style={s.section}><h3 style={s.sectionLabel}>❓ WHY</h3><p style={s.sectionText}>{c.why}</p></div>
+              <div style={s.section}><h3 style={s.sectionLabel}>⚙️ TECHNICAL</h3><p style={s.sectionText}>{c.technical}</p></div>
+              <div style={s.section}><h3 style={s.sectionLabel}>⚖️ TRADE-OFFS</h3><p style={s.sectionText}>{c.tradeoffs}</p></div>
+              <div style={s.section}><h3 style={s.sectionLabel}>💡 EXAMPLE</h3><p style={s.sectionText}>{c.example}</p></div>
+            </div>
+          )}
+        </div>
+        <div style={s.nav}>
+          <button style={{...s.navBtn, opacity: card === 0 ? 0.5 : 1}} onClick={prev} disabled={card === 0}>← Prev</button>
+          <button style={s.navBtn} onClick={next}>{card === cards.length - 1 ? 'Finish' : 'Next →'}</button>
+        </div>
+      </div>
+    );
+  };
+
+  const Build = () => {
+    const c = cards[card];
+    if (!c) return null;
+    return (
+      <div style={s.game}>
+        <div style={s.header}>
+          <button style={s.back} onClick={() => setMode('menu')}>← Back</button>
+          <span style={s.progress}>{card + 1} / {cards.length}</span>
+        </div>
+        <div style={{...s.cardBox, padding: 20}}>
+          <div style={s.cat}>{c.category}</div>
+          <h2 style={s.term}>{c.term}</h2>
+          <p style={s.buildInstr}>Write your answer, then check reference.</p>
+          {['what','why','technical','tradeoffs'].map(k => (
+            <div key={k} style={s.buildSection}>
+              <label style={s.buildLabel}>{k === 'what' ? '📌 WHAT' : k === 'why' ? '❓ WHY' : k === 'technical' ? '⚙️ TECHNICAL' : '⚖️ TRADE-OFFS'}</label>
+              <textarea style={s.input} placeholder={k === 'what' ? 'Define it...' : k === 'why' ? 'Explain purpose...' : k === 'technical' ? 'Algorithms, numbers...' : 'Pros, cons...'} value={build[k]} onChange={e => setBuild({...build, [k]: e.target.value})} />
+              {showRef && <div style={s.ref}><strong>Reference:</strong> {c[k]}</div>}
+            </div>
+          ))}
+          {!showRef ? (
+            <button style={s.check} onClick={() => setShowRef(true)}>Check My Answer</button>
+          ) : (
+            <div style={s.nav}>
+              <button style={{...s.navBtn, opacity: card === 0 ? 0.5 : 1}} onClick={prev} disabled={card === 0}>← Prev</button>
+              <button style={s.navBtn} onClick={next}>{card === cards.length - 1 ? 'Finish' : 'Next →'}</button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const Quiz = () => {
+    if (!quiz) return null;
+    return (
+      <div style={s.game}>
+        <div style={s.header}>
+          <button style={s.back} onClick={() => setMode('menu')}>← Back</button>
+          <span style={s.progress}>{score}/{total}</span>
+        </div>
+        <div style={s.quizCard}>
+          <div style={s.quizTerm}>{quiz.term}</div>
+          <div style={s.quizType}>{typeLabel(quiz.type)}</div>
+          <div style={s.quizAnswers}>
+            {quiz.answers.map((a, i) => {
+              let st = {...s.quizAnswer};
+              if (selected !== null) {
+                if (a === quiz.correct) st = {...st, ...s.correct};
+                else if (a === selected) st = {...st, ...s.wrong};
+              }
+              return <button key={i} style={st} onClick={() => selected === null && answer(a)} disabled={selected !== null}>{a}</button>;
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const Ref = () => (
+    <div style={s.game}>
+      <div style={s.header}>
+        <button style={s.back} onClick={() => setMode('menu')}>← Back</button>
+        <span style={s.progress}>{searched.length} terms</span>
+      </div>
+      <input type="text" placeholder="🔍 Search..." value={search} onChange={e => setSearch(e.target.value)} style={s.searchInput} />
+      <div style={s.refContainer}>
+        {searched.map(t => (
+          <div key={t.id} style={s.refCard}>
+            <div style={s.refHeader}>
+              <span style={s.refCat}>{t.category}</span>
+              <h3 style={s.refTerm}>{t.term}</h3>
+            </div>
+            <div style={s.refContent}>
+              <p><strong>What:</strong> {t.what}</p>
+              <p><strong>Why:</strong> {t.why}</p>
+              <p><strong>Technical:</strong> {t.technical}</p>
+              <p><strong>Trade-offs:</strong> {t.tradeoffs}</p>
+              <p><strong>Example:</strong> {t.example}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
+  const Results = () => (
+    <div style={s.results}>
+      <h2 style={s.resultsTitle}>Complete! 🎉</h2>
+      {total > 0 ? (
+        <div style={s.scoreBox}>
+          <span style={s.scoreNum}>{score}/{total}</span>
+          <span style={s.scoreLabel}>Correct</span>
+          <span style={s.scorePct}>{Math.round((score/total)*100)}%</span>
+        </div>
+      ) : <p style={{color:'#8b949e',marginBottom:24}}>Reviewed {cards.length} terms!</p>}
+      <button style={s.restart} onClick={() => setMode('menu')}>Back to Menu</button>
+    </div>
+  );
+
+  return (
+    <div style={s.container}>
+      {mode === 'menu' && <Menu />}
+      {mode === 'flash' && <Flash />}
+      {mode === 'build' && <Build />}
+      {mode === 'quiz' && <Quiz />}
+      {mode === 'ref' && <Ref />}
+      {mode === 'results' && <Results />}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
